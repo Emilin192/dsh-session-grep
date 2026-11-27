@@ -137,7 +137,7 @@ test/run.mjs          端到端测试（47 项断言）
 
 ```bash
 # 从 GitHub 安装（profile 名换成你自己的，桌面版通常是 desktop）
-dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+dsh plugin --profile desktop add github:Emilin192/dsh-session-grep
 
 # 从本地目录安装
 dsh plugin --profile desktop add "<绝对路径>/session-grep-plugin"

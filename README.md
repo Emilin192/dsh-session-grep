@@ -118,7 +118,7 @@ lib/session-store.js  会话发现 / 头部读取 / 事件分类 / 单文件扫�
 lib/scan-worker.js    Worker 入口，跑真正的 grep
 locale/{zh,en}.json   插件面板标题与描述
 icon.svg              插件图标
-test/run.mjs          端到端测试（40 项断言）
+test/run.mjs          端到端测试（47 项断言）
 ```
 
 ## 安装

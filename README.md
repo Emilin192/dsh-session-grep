@@ -133,11 +133,29 @@ test/run.mjs          端到端测试（47 项断言）
 
 ## 安装
 
-```
-plugin_manager { action: "install_bundle", target: "<绝对路径>/session-grep-plugin" }
+在 Web 侧边栏的**插件**页点「添加插件」，填 GitHub 地址或本地绝对路径；或者用 DSH CLI：
+
+```bash
+# 从 GitHub 安装（profile 名换成你自己的，桌面版通常是 desktop）
+dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+
+# 从本地目录安装
+dsh plugin --profile desktop add "<绝对路径>/session-grep-plugin"
 ```
 
-不要手改 profile 的 `package.json` 或 `cordis.patch.yml`。
+装完默认启用；没开 HMR 的话重启 DSH 生效。
+
+> Windows 桌面版 `dsh` 不一定在 `PATH` 里，在 `<安装目录>/resources/runtime/cli/bin/dsh.cmd`。
+
+`dsh plugin` 只是把参数透传给 profile 目录里的 pnpm，所以国内网络从 GitHub 装载需要代理：
+
+```bash
+HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
+GIT_HTTP_PROXY=http://127.0.0.1:7890 \
+dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+```
+
+不要手改 profile 的 `package.json` 或 `cordis.patch.yml`，让安装流程写它们。
 
 ## 验收
 

@@ -132,16 +132,34 @@ lib/session-store.js   session discovery / header read / event classification / 
 lib/scan-worker.js     worker entry point, runs the actual grep
 locale/{zh,en}.json    plugin panel title and description
 icon.svg               plugin icon
-test/run.mjs           end-to-end tests (40 assertions)
+test/run.mjs           end-to-end tests (47 assertions)
 ```
 
 ## Install
 
-```
-plugin_manager { action: "install_bundle", target: "<absolute path>/session-grep-plugin" }
+Use **Plugins** in the Web sidebar and pick "Add plugin", then paste a GitHub URL or an absolute local path — or install from the DSH CLI:
+
+```bash
+# from GitHub (swap in your own profile name; desktop builds usually use "desktop")
+dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+
+# from a local directory
+dsh plugin --profile desktop add "<absolute path>/session-grep-plugin"
 ```
 
-Do not hand-edit the profile's `package.json` or `cordis.patch.yml` — let the plugin manager write them.
+The bundle is enabled on install; without HMR a DSH restart picks it up.
+
+> On Windows desktop builds `dsh` is not necessarily on `PATH` — it lives at `<install dir>/resources/runtime/cli/bin/dsh.cmd`.
+
+`dsh plugin` forwards its arguments to pnpm inside the profile directory, so pulling from GitHub behind the GFW needs a proxy:
+
+```bash
+HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
+GIT_HTTP_PROXY=http://127.0.0.1:7890 \
+dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+```
+
+Do not hand-edit the profile's `package.json` or `cordis.patch.yml` — let the install flow write them.
 
 ## Verify
 

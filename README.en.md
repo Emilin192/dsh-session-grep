@@ -141,7 +141,7 @@ Use **Plugins** in the Web sidebar and pick "Add plugin", then paste a GitHub UR
 
 ```bash
 # from GitHub (swap in your own profile name; desktop builds usually use "desktop")
-dsh plugin --profile desktop add github:a85599120/dsh-session-grep
+dsh plugin --profile desktop add github:Emilin192/dsh-session-grep
 
 # from a local directory
 dsh plugin --profile desktop add "<absolute path>/session-grep-plugin"

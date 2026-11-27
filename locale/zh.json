@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "会话检索 (session-grep)",
+    "description": "直接读取本 profile 的会话日志（session.v4.jsonl.zstd，多帧 zstd 逐帧解析），对已被压缩出上下文的旧对话做全文检索；提供 session_grep 与 session_list 两个工具，不依赖 sqlite FTS5，因此中文可以正常检索。",
+    "detail": "README.md"
+  }
+}

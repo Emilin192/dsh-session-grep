@@ -1,0 +1,3 @@
+- insert:
+    - id: session-grep
+      name: '@local/session-grep'

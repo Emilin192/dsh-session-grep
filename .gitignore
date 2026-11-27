@@ -1,0 +1,11 @@
+# Dependencies — the plugin has none locally; @deepseek-ai/dsh-tools is provided by the host.
+node_modules/
+
+# Local sandbox / scratch
+*.log
+.DS_Store
+Thumbs.db
+
+# Never commit a personal session log or a copy of one
+*.jsonl
+*.jsonl.zstd

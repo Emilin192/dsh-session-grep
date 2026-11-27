@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session search (session-grep)",
+    "description": "Reads this profile's own session logs (session.v4.jsonl.zstd, parsed frame by frame) to full-text search conversations that compaction already pushed out of the live window. Ships two tools, session_grep and session_list. No sqlite FTS5, so Chinese and other non-space-delimited languages search correctly.",
+    "detail": "README.md"
+  }
+}

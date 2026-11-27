@@ -151,14 +151,6 @@ The bundle is enabled on install; without HMR a DSH restart picks it up.
 
 > On Windows desktop builds `dsh` is not necessarily on `PATH` — it lives at `<install dir>/resources/runtime/cli/bin/dsh.cmd`.
 
-`dsh plugin` forwards its arguments to pnpm inside the profile directory, so pulling from GitHub behind the GFW needs a proxy:
-
-```bash
-HTTP_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890 \
-GIT_HTTP_PROXY=http://127.0.0.1:7890 \
-dsh plugin --profile desktop add github:a85599120/dsh-session-grep
-```
-
 Do not hand-edit the profile's `package.json` or `cordis.patch.yml` — let the install flow write them.
 
 ## Verify

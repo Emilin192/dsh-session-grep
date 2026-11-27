@@ -1,3 +1,10 @@
+<div align="center">
+  <p>
+    <strong>简体中文</strong> | 
+    <a href="./README.en.md">English</a>
+  </p>
+</div>
+
 # 前排提示
 直接发送链接或仓库名给DSH即可安装
 

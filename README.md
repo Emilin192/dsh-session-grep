@@ -115,13 +115,15 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 | 参数 | 说明 |
 |---|---|
 | `session` | 必填。完整会话 ID 或至少 7 字符的唯一前缀，可省略 `session-`。 |
-| `seq` | 精确读一条，与 `seqFrom` / `seqTo` 互斥。 |
-| `seqFrom` / `seqTo` | 必须一起提供，两端都包含，结果按 `seq` 升序。 |
+| `seq` | 精确读一条，与 `seqFrom` / `seqTo` 互斥。传 JSON 整数，例如 `{"seq": 113}`。 |
+| `seqFrom` / `seqTo` | 必须一起提供，两端都包含，结果按 `seq` 升序。传 JSON 整数。 |
 | `kind` | 只取指定类型的块。可选 `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`。范围内只返回**含所选块**的记录，不含该块的记录既不占 `limit` 也不出现。 |
 | `raw` | 返回原始 JSON，约大 5 倍，含 token delta 流。不能与 `kind` 同用。 |
-| `maxChars` | 单条正文上限，500–32000，默认 12000。 |
-| `limit` | 返回**命中记录**条数上限，1–20，默认 5。带 `kind` 时只数含所选块的记录。 |
-| `budgetChars` | 本次调用正文总预算，2000–200000，默认 40000。 |
+| `maxChars` | 单条正文上限，500–32000，默认 12000。传 JSON 整数。 |
+| `limit` | 返回**命中记录**条数上限，1–20，默认 5。带 `kind` 时只数含所选块的记录。传 JSON 整数。 |
+| `budgetChars` | 本次调用正文总预算，2000–200000，默认 40000。传 JSON 整数。 |
+
+数值参数同时接受整数和数字字符串（`113` 或 `"113"`）。这不是宽松设计而是必要的：宿主在插件代码运行**之前**就按声明的 schema 校验参数，所以一个写成 `"seq": "113"` 的调用会被直接拒绝，插件没有机会纠正。实测某会话里 11 次字符串写法全部失败、9 次数字写法全部成功，故两者都放行、在 `execute` 里归一化。
 
 例如，`session_grep` 找到用户第一句话 `#8`，但 `#113` 的回复没有包含关键词。用同一 `session` 调用 `session_read`，传 `seq: 8` 读第一句话，或传 `seqFrom: 8` 和 `seqTo: 113` 读取区段。传回的 `nextSeq` 可作为后续区段的起点。
 
@@ -191,7 +193,7 @@ lib/scan-worker.js    Worker 入口，跑真正的 grep
 lib/read-worker.js    常驻 Worker 入口，跑 session_read（保住进程内帧索引）
 locale/{zh,en}.json   插件面板标题与描述
 icon.svg              插件图标
-test/run.mjs          端到端测试（133 项断言）
+test/run.mjs          端到端测试（147 项断言）
 ```
 
 ## 安装

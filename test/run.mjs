@@ -130,8 +130,15 @@ try {
   check('session_grep.role enum', JSON.stringify(grep.parameters.role?.enum) === JSON.stringify(['user', 'assistant', 'tool']))
   check('session_list has cursor', list.parameters.cursor?.type === 'string')
   check('session_read.session required', read.parameters.session?.required === true)
-  check('session_read.seq is integer', read.parameters.seq?.type === 'integer')
-  check('session_read.seqFrom is integer', read.parameters.seqFrom?.type === 'integer')
+  // Numeric arguments declare integer OR string. The host validates arguments
+  // BEFORE execute runs, so an integer-only schema turns a model writing
+  // `"seq": "113"` into `invalid arguments: "seq" must be an integer` with no
+  // chance to recover. 11 of 11 such calls failed that way in a real session;
+  // accepting both shapes and coercing in execute keeps the mistake harmless.
+  for (const name of ['seq', 'seqFrom', 'seqTo', 'maxChars', 'limit', 'budgetChars']) {
+    const types = (read.parameters[name]?.oneOf ?? []).map((b) => b.type)
+    check(`session_read.${name} accepts integer or string`, JSON.stringify(types) === JSON.stringify(['integer', 'string']))
+  }
   for (const def of [grep, list, read]) {
     check(`${def.name}.output.schema.open=false`, def.output.schema.additionalProperties === false)
   }
@@ -288,6 +295,34 @@ try {
   const readRender = read.output.render({}, readOne)[0].text
   check('read render is text blocks', typeof readRender === 'string' && readRender.length > 0)
   check('read render shows the seq', /#2/.test(readRender), readRender)
+
+  // Stringified integers must behave exactly like numbers. The host schema now
+  // admits both so the call survives validation; execute still has to coerce.
+  const seqList = (r) => JSON.stringify(r.records.map((x) => x.seq))
+  const readStringSeq = await read.execute({ session: SESSION_ID, seq: '2', maxChars: '8000', limit: '1' }, {})
+  check('read accepts a stringified seq', seqList(readStringSeq) === '[2]', JSON.stringify(readStringSeq))
+  check('read stringified seq returns the same record as numeric',
+    JSON.stringify(readStringSeq.records) === JSON.stringify(readOne.records))
+  const readStringRange = await read.execute({ session: SESSION_ID, seqFrom: '1', seqTo: '3', limit: '3' }, {})
+  check('read accepts a stringified range', seqList(readStringRange) === seqList(readRange), JSON.stringify(readStringRange))
+  const readStringOnlySeq = await read.execute({ session: SESSION_ID, seq: '2' }, {})
+  check('read accepts a stringified seq on its own', seqList(readStringOnlySeq) === '[2]')
+  for (const [label, badSeq] of [['word', 'abc'], ['empty', ''], ['decimal', '1.5'], ['exponent', '1e3']]) {
+    let threw = false
+    try { await read.execute({ session: SESSION_ID, seq: badSeq }, {}) } catch { threw = true }
+    check(`read rejects a ${label} stringified seq`, threw)
+  }
+  // A negative seq is rejected downstream (nonnegative-safe-integer check inside
+  // the reader), not by the schema, so it must behave IDENTICALLY as a number and
+  // as a string — parity, not "throws". Asserting a throw here would have been a
+  // wrong expectation about pre-existing numeric behaviour. `elapsedMs` is wall
+  // clock and differs between the two calls, so compare everything BUT that.
+  const numNeg = await read.execute({ session: SESSION_ID, seq: -1 }, {})
+  const strNeg = await read.execute({ session: SESSION_ID, seq: '-1' }, {})
+  const withoutTiming = ({ elapsedMs: _drop, ...rest }) => JSON.stringify(rest)
+  check('read treats a stringified negative seq exactly like a numeric one',
+    withoutTiming(numNeg) === withoutTiming(strNeg), `${withoutTiming(numNeg)} vs ${withoutTiming(strNeg)}`)
+  check('read negative seq yields no records', numNeg.records.length === 0 && strNeg.records.length === 0)
 
   // ── classification: per-block kinds, not per-event ───────────────────────
   const { classify } = await import(pathToFileURL(path.join(copyDir, 'lib', 'session-store.js')).href)

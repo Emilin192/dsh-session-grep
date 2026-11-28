@@ -129,13 +129,15 @@ Returns `status: ok|partial|error`, `hits[]`, `scannedSessions`, `candidateSessi
 | parameter | description |
 |---|---|
 | `session` | Required. Full session ID or a unique prefix of at least 7 characters. You can omit `session-`. |
-| `seq` | Read one exact record. Mutually exclusive with `seqFrom` / `seqTo`. |
-| `seqFrom` / `seqTo` | Supply both endpoints. The range is inclusive and records are returned in ascending `seq` order. |
+| `seq` | Read one exact record. Mutually exclusive with `seqFrom` / `seqTo`. Pass a JSON integer, e.g. `{"seq": 113}`. |
+| `seqFrom` / `seqTo` | Supply both endpoints. The range is inclusive and records are returned in ascending `seq` order. Pass JSON integers. |
 | `kind` | Select one block type from `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`. In a range read only records that **contain** the selected block are returned; records without it neither appear nor consume `limit`. |
 | `raw` | Return the original JSON. It includes the token delta stream and is about five times larger. Cannot be combined with `kind`. |
-| `maxChars` | Per-record body limit, 500–32000, default 12000. |
-| `limit` | Maximum number of **matching** records, 1–20, default 5. With `kind`, only records containing the selected block count. |
-| `budgetChars` | Total body budget per call, 2000–200000, default 40000. |
+| `maxChars` | Per-record body limit, 500–32000, default 12000. Pass a JSON integer. |
+| `limit` | Maximum number of **matching** records, 1–20, default 5. With `kind`, only records containing the selected block count. Pass a JSON integer. |
+| `budgetChars` | Total body budget per call, 2000–200000, default 40000. Pass a JSON integer. |
+
+Numeric parameters accept both an integer and a numeric string (`113` or `"113"`). That looseness is necessary, not lazy: the host validates arguments against the declared schema **before** the plugin runs, so a call written as `"seq": "113"` is rejected outright and the plugin never gets a chance to correct it. In one measured session all 11 stringified calls failed while all 9 numeric calls succeeded, so both shapes are admitted and normalised inside `execute`.
 
 Suppose `session_grep` finds the user's first message at `#8`, and the reply at `#113` lacks the search term. Call `session_read` with the same `session` and `seq: 8` to retrieve the first message, or pass `seqFrom: 8` and `seqTo: 113` to read the range. Use the returned `nextSeq` as the start of the next range when needed.
 
@@ -205,7 +207,7 @@ lib/scan-worker.js     worker entry point, runs the actual grep
 lib/read-worker.js     long-lived worker entry point for session_read (keeps the frame index alive)
 locale/{zh,en}.json    plugin panel title and description
 icon.svg               plugin icon
-test/run.mjs           end-to-end tests (133 assertions)
+test/run.mjs           end-to-end tests (147 assertions)
 ```
 
 ## Install

@@ -70,10 +70,18 @@ const header = {
 // Frame 1 is the header (what readSessionHeader inspects). Frames 2 and 3 hold the
 // body, split arbitrarily to prove the reader stitches frames rather than assuming
 // one frame per file.
+// Every real record carries `time` (epoch ms) at the top level; the fixtures do
+// too, so the hit timestamp has a known value to assert against.
+const T1 = 1764000100000
+const T2 = 1764000200000
+const T3 = 1764000300000
+const T4 = 1764000400000
+const T5 = 1764000500000
+
 const bodyA = [
-  { type: 'user/message', seq: 1, data: { content: [{ type: 'text', text: 'please check the deploy logs' }] } },
+  { type: 'user/message', seq: 1, time: T1, data: { content: [{ type: 'text', text: 'please check the deploy logs' }] } },
   {
-    type: 'assistant/message', seq: 2,
+    type: 'assistant/message', seq: 2, time: T2,
     data: { message: { content: [
       { type: 'reasoning', text: 'I should grep the deploy log for the word error before answering.' },
       { type: 'text', text: '我先去翻部署日志。' },
@@ -81,9 +89,9 @@ const bodyA = [
   },
 ]
 const bodyB = [
-  { type: 'tool/call', seq: 3, data: { name: 'ops_bash', arguments: '{"command":"grep -i error deploy.log"}' } },
-  { type: 'tool/result', seq: 4, data: { message: { content: [{ type: 'text', text: 'ERROR: address already in use' }] } } },
-  { type: 'assistant/message', seq: 5, data: { message: { content: [{ type: 'text', text: '端口被占用了。' }] } } },
+  { type: 'tool/call', seq: 3, time: T3, data: { name: 'ops_bash', arguments: '{"command":"grep -i error deploy.log"}' } },
+  { type: 'tool/result', seq: 4, time: T4, data: { message: { content: [{ type: 'text', text: 'ERROR: address already in use' }] } } },
+  { type: 'assistant/message', seq: 5, time: T5, data: { message: { content: [{ type: 'text', text: '端口被占用了。' }] } } },
 ]
 
 try {
@@ -145,6 +153,19 @@ try {
   check('grep sees the user message', kinds.has('user'), [...kinds].join(','))
   check('grep sees reasoning', kinds.has('reasoning'), [...kinds].join(','))
   check('grep sees tool args', kinds.has('tool_call'), [...kinds].join(','))
+
+  // ── hit timestamps ───────────────────────────────────────────────────────
+  // The record `time` must survive classify -> worker -> host unchanged, so the
+  // render can show when it was said instead of only which session said it.
+  const hitTimes = hit.hits.map((h) => h.time)
+  check('hit carries a numeric time', hitTimes.every((t) => typeof t === 'number' && t > 0), JSON.stringify(hitTimes))
+  check('hit time matches its record', hitTimes.every((t) => [T1, T2, T3, T4, T5].includes(t)), JSON.stringify(hitTimes))
+  const userHit = hit.hits.find((h) => h.kind === 'user')
+  check('user hit time is the user record', userHit?.time === T1, String(userHit?.time))
+  const reasoningHit = hit.hits.find((h) => h.kind === 'reasoning')
+  check('reasoning hit shares the reply record time', reasoningHit?.time === T2, String(reasoningHit?.time))
+  const stamped = grep.output.render({}, hit)[0].text
+  check('render shows a formatted timestamp', /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(stamped), stamped)
 
   // ── per-kind filtering ───────────────────────────────────────────────────
   const onlyReasoning = await grep.execute({ query: 'deploy', kind: 'reasoning', limit: 10, context: 0, timeoutMs: 5000 }, {})

@@ -136,6 +136,25 @@ function isoOf(ms) {
   return new Date(ms).toISOString()
 }
 
+/**
+ * Render one hit timestamp for the transcript line.
+ *
+ * Rendered in the host's local zone with a fixed `YYYY-MM-DD HH:MM:SS` shape:
+ * a raw ISO string is longer and its `T`/`Z` noise buys nothing here, and the
+ * model comparing "when did we discuss X" reads the log time in the same zone
+ * the user sees in their own file browser. Seconds are kept because two turns
+ * inside the same minute are common in a long session.
+ * @param {number} ms epoch milliseconds
+ * @returns {string} `YYYY-MM-DD HH:MM:SS`, or '' when the value is unusable.
+ */
+function stampOf(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
+    + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
 function runWorker(job, timeoutMs) {
   const workerUrl = new URL('./lib/scan-worker.js', import.meta.url)
   return new Promise((resolve) => {
@@ -223,6 +242,7 @@ export function apply(ctx) {
                   occurrences: { type: 'integer' },
                   text: { type: 'string' },
                   truncated: { type: 'boolean' },
+                  time: { type: 'integer' },
                   before: { type: 'array', items: { type: 'string' } },
                 },
               },
@@ -256,7 +276,8 @@ export function apply(ctx) {
             const short = hit.sessionId.replace(/^session-/, '').slice(0, 8)
             const live = value.currentSessionId && hit.sessionId === value.currentSessionId
             const label = KIND_LABEL[hit.kind] ? `${KIND_LABEL[hit.kind]}（${hit.kind}）` : hit.kind
-            lines.push(`\n— ${short} · ${label}${hit.occurrences > 1 ? ` · ×${hit.occurrences}` : ''}${live ? ' · 当前会话' : ''}`)
+            const when = stampOf(hit.time)
+            lines.push(`\n— ${short}${when ? ` · ${when}` : ''} · ${label}${hit.occurrences > 1 ? ` · ×${hit.occurrences}` : ''}${live ? ' · 当前会话' : ''}`)
             for (const before of hit.before) lines.push(`  … ${before.slice(0, 160)}`)
             lines.push(`  > ${hit.text.replace(/\n/g, '\n  | ')}${hit.truncated ? ' […]' : ''}`)
           }

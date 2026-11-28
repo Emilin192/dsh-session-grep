@@ -12,6 +12,8 @@ Cross-session search works too — just ask the model for it.
 
 One caveat: searching is not the same as remembering. Compaction still happens, and old turns still leave the live window.
 
+**Compatibility**: `@deepseek-ai/dsh-tools` is declared as `>=0.2.0-rc.1 <0.3.0-0`. Every release from DSH 0.2.0-rc.1 through 0.2.3-alpha.3 loads and runs all three tools. The real ceiling is not the DSH version but the session log format: the plugin reads `session.v4.jsonl.zstd`, so if DSH moves the session format past v4 (or stops compressing to plain `.jsonl`), the plugin finds no sessions — and it fails silently, reporting zero hits rather than an error. Node ≥ 22.15 is required, because `zlib.zstdDecompressSync()` first appeared there; older runtimes throw. DSH ships a Node 24 runtime, so a normal install is unaffected.
+
 # Strongly recommended
 
 Put the plugin's usage into DSH's global rules. Otherwise the model has to think of reaching for it on its own, and it will routinely forget the capability exists.

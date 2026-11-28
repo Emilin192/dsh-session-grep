@@ -115,21 +115,30 @@ try {
   const registered = new Map()
   mod.apply({ tools: { register: (def) => { registered.set(def.name, def); return () => {} } } })
 
-  check('registers two tools', registered.size === 2, `got ${[...registered.keys()].join(',')}`)
+  check('registers three tools', registered.size === 3, `got ${[...registered.keys()].join(',')}`)
   const grep = registered.get('session_grep')
   const list = registered.get('session_list')
+  const read = registered.get('session_read')
   check('session_grep registered', Boolean(grep))
   check('session_list registered', Boolean(list))
-  if (!grep || !list) throw new Error('tools missing')
+  check('session_read registered', Boolean(read))
+  if (!grep || !list || !read) throw new Error('tools missing')
 
   check('session_grep.query required', grep.parameters.query?.required === true)
   check('session_grep.query is string', grep.parameters.query?.type === 'string')
   check('session_grep.kind enum', JSON.stringify(grep.parameters.kind?.enum) === JSON.stringify(['user', 'assistant', 'reasoning', 'tool_call', 'tool_result']))
   check('session_grep.role enum', JSON.stringify(grep.parameters.role?.enum) === JSON.stringify(['user', 'assistant', 'tool']))
   check('session_list has cursor', list.parameters.cursor?.type === 'string')
-  for (const def of [grep, list]) {
+  check('session_read.session required', read.parameters.session?.required === true)
+  check('session_read.seq is integer', read.parameters.seq?.type === 'integer')
+  check('session_read.seqFrom is integer', read.parameters.seqFrom?.type === 'integer')
+  for (const def of [grep, list, read]) {
     check(`${def.name}.output.schema.open=false`, def.output.schema.additionalProperties === false)
   }
+  // A closed schema rejects any field it does not declare, so a new property must
+  // be added to the hit's OWN object too — not just the outer one.
+  check('grep hit schema declares seq', grep.output.schema.properties.hits.items.properties.seq?.type === 'integer')
+  check('read record schema declares blocks', read.output.schema.properties.records.items.properties.blocks?.type === 'array')
 
   // ── session_list against the synthetic file ───────────────────────────────
   const listed = await list.execute({ limit: 3 }, {})
@@ -166,6 +175,14 @@ try {
   check('reasoning hit shares the reply record time', reasoningHit?.time === T2, String(reasoningHit?.time))
   const stamped = grep.output.render({}, hit)[0].text
   check('render shows a formatted timestamp', /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(stamped), stamped)
+
+  // ── hit seq: the identity that makes a hit addressable ────────────────────
+  // Timestamps collide (four consecutive records in a real log share one
+  // millisecond), so `seq` is the only key that can be handed to session_read.
+  check('hit carries an integer seq', hit.hits.every((h) => Number.isInteger(h.seq) && h.seq > 0), JSON.stringify(hit.hits.map((h) => h.seq)))
+  const seqOfUserRecord = hit.hits.filter((h) => h.kind === 'user').map((h) => h.seq)
+  check('hit seq matches its record', seqOfUserRecord.includes(1), JSON.stringify(seqOfUserRecord))
+  check('render shows the seq', /·\s*#\d+/.test(stamped), stamped)
 
   // ── per-kind filtering ───────────────────────────────────────────────────
   const onlyReasoning = await grep.execute({ query: 'deploy', kind: 'reasoning', limit: 10, context: 0, timeoutMs: 5000 }, {})
@@ -218,6 +235,59 @@ try {
   const partialEmpty = { status: 'partial', query: 'q', hits: [], scannedSessions: 2, candidateSessions: 9, elapsedMs: 10, complete: false, more: 'unknown', stopReason: 'timeout', error: '' }
   const text = grep.output.render({}, partialEmpty)[0].text
   check('partial empty says scan incomplete', /不完整|未找到/.test(text), text)
+
+  // ── session_read: the second half of a search ────────────────────────────
+  // The whole point is reaching a record that never matched the query, so these
+  // run against the same synthetic session and by seq alone.
+  const readOne = await read.execute({ session: SESSION_ID, seq: 2 }, {})
+  check('read by seq finds the record', readOne.found === 1 && readOne.records.length === 1, JSON.stringify({ status: readOne.status, found: readOne.found }))
+  check('read by seq returns the full visible reply', readOne.records[0]?.text.includes('我先去翻部署日志'), String(readOne.records[0]?.text))
+  check('read default hides reasoning text but reports it', readOne.records[0]?.blocks.some((b) => b.kind === 'reasoning') && !readOne.records[0]?.text.includes('I should grep the deploy log'), JSON.stringify({ blocks: readOne.records[0]?.blocks, text: readOne.records[0]?.text }))
+  check('read reports the visible reply block', readOne.records[0]?.blocks.some((b) => b.kind === 'assistant'), JSON.stringify(readOne.records[0]?.blocks))
+
+  const readThinking = await read.execute({ session: SESSION_ID, seq: 2, kind: 'reasoning' }, {})
+  check('read kind=reasoning returns only the thinking', readThinking.records[0]?.text.includes('I should grep the deploy log') && !readThinking.records[0]?.text.includes('我先去翻部署日志'), String(readThinking.records[0]?.text))
+
+  const readRange = await read.execute({ session: SESSION_ID, seqFrom: 1, seqTo: 3 }, {})
+  const rangeSeqs = readRange.records.map((r) => r.seq)
+  check('read range is inclusive and ordered', JSON.stringify(rangeSeqs) === JSON.stringify([1, 2, 3]), JSON.stringify(rangeSeqs))
+
+  const readMissing = await read.execute({ session: SESSION_ID, seq: 999999 }, {})
+  check('read reports a missing seq as not_found', readMissing.status === 'not_found' && readMissing.records[0]?.found === false, JSON.stringify(readMissing.records))
+
+  // The tool clamps maxChars to >= 500 and this fixture's blocks are shorter than
+  // that, so both bounds are asserted one layer down where the limits actually live.
+  const { readRecords } = await import(pathToFileURL(path.join(copyDir, 'lib', 'record-reader.js')).href)
+  const clipped = readRecords(sessionFile, { seq: 2, kind: 'reasoning', maxChars: 20 })
+  check('reader honours maxChars and reports fullChars', clipped.records[0]?.truncated === true && clipped.records[0]?.text.length <= 20 && clipped.records[0]?.fullChars > 20, JSON.stringify({ len: clipped.records[0]?.text.length, full: clipped.records[0]?.fullChars }))
+  const readClipped = await read.execute({ session: SESSION_ID, seq: 2, maxChars: 500, kind: 'reasoning' }, {})
+  check('read passes maxChars through to the reader', readClipped.records[0]?.truncated === false && readClipped.records[0]?.fullChars === clipped.records[0]?.fullChars, JSON.stringify({ truncated: readClipped.records[0]?.truncated, full: readClipped.records[0]?.fullChars }))
+
+  const readRaw = await read.execute({ session: SESSION_ID, seq: 2, raw: true }, {})
+  check('read raw returns the stored JSON', readRaw.records[0]?.text.includes('"assistant/message"') || readRaw.records[0]?.text.includes('"message"'), String(readRaw.records[0]?.text).slice(0, 120))
+
+  // The tool clamps budgetChars to >= 2000, which this tiny fixture can never
+  // reach — so the budget path is asserted one layer down, where the limit lives.
+  const budgeted = readRecords(sessionFile, { seqFrom: 1, seqTo: 5, budgetChars: 10, maxChars: 100 })
+  check('reader stops at the budget and points at nextSeq', budgeted.complete === false && budgeted.stopReason === 'budget' && budgeted.nextSeq > 0, JSON.stringify({ complete: budgeted.complete, stop: budgeted.stopReason, next: budgeted.nextSeq }))
+  const limited = readRecords(sessionFile, { seqFrom: 1, seqTo: 5, limit: 2 })
+  check('reader stops at the limit and points at nextSeq', limited.complete === false && limited.stopReason === 'limit' && limited.nextSeq === 3, JSON.stringify({ stop: limited.stopReason, next: limited.nextSeq }))
+
+  for (const [label, args] of [
+    ['seq with a range', { session: SESSION_ID, seq: 1, seqFrom: 1 }],
+    ['a range missing its end', { session: SESSION_ID, seqFrom: 1 }],
+    ['a reversed range', { session: SESSION_ID, seqFrom: 5, seqTo: 2 }],
+    ['raw with kind', { session: SESSION_ID, seq: 1, raw: true, kind: 'user' }],
+    ['no selector at all', { session: SESSION_ID }],
+  ]) {
+    let threw = false
+    try { await read.execute(args, {}) } catch { threw = true }
+    check(`read rejects ${label}`, threw)
+  }
+
+  const readRender = read.output.render({}, readOne)[0].text
+  check('read render is text blocks', typeof readRender === 'string' && readRender.length > 0)
+  check('read render shows the seq', /#2/.test(readRender), readRender)
 
   // ── classification: per-block kinds, not per-event ───────────────────────
   const { classify } = await import(pathToFileURL(path.join(copyDir, 'lib', 'session-store.js')).href)

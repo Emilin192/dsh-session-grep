@@ -1,6 +1,6 @@
 {
   "name": "@local/session-grep",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Full-text search over this profile's durable DSH session logs, including turns that compaction pushed out of the live window",
   "icon": "icon.svg",
   "type": "module",

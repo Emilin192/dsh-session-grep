@@ -98,6 +98,8 @@ On a 41.5 MB session, point reads by `seq` took 12 ms at p50 and 15 ms at most. 
 
 A range read (`seqFrom`/`seqTo`) costs **~1.7 s** the first time because it scans the whole file to build an index. After that, as long as the file's size and mtime are unchanged, the index turns the same range into **9–13 ms**. The index is an in-process Map (at most 4 entries, evicted least-recently-used), costs about **1.8 MiB** for a 41.5 MB session, and is dropped on restart — nothing is written to disk.
 
+`session_read` also runs in a Worker, but that Worker is **long-lived** (reclaimed only after 60 idle seconds) because it has to keep the in-process index alive: rebuilding the Worker on every call would mean a 1.7 s cold read every time. Four consecutive calls measured `1745 / 14 / 13 / 12 ms`. Sparse `kind` queries have to scan until they have enough matching records — worst case (whole-file range, `assistant` only) is about **113 ms** warm, still an order of magnitude faster than cold.
+
 The index is only used on snapshots whose `seq` values are proven strictly increasing. Reordered files, and any file that was appended to, truncated or replaced (size or mtime changed), fall back to the sequential scan, so the result is byte-for-byte identical to the slow path.
 
 The header cache stores only session headers (keyed on size + mtime). **Decompressed bodies are never cached.**
@@ -129,10 +131,10 @@ Returns `status: ok|partial|error`, `hits[]`, `scannedSessions`, `candidateSessi
 | `session` | Required. Full session ID or a unique prefix of at least 7 characters. You can omit `session-`. |
 | `seq` | Read one exact record. Mutually exclusive with `seqFrom` / `seqTo`. |
 | `seqFrom` / `seqTo` | Supply both endpoints. The range is inclusive and records are returned in ascending `seq` order. |
-| `kind` | Select one block type from `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`. |
+| `kind` | Select one block type from `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`. In a range read only records that **contain** the selected block are returned; records without it neither appear nor consume `limit`. |
 | `raw` | Return the original JSON. It includes the token delta stream and is about five times larger. Cannot be combined with `kind`. |
 | `maxChars` | Per-record body limit, 500–32000, default 12000. |
-| `limit` | Maximum returned records, 1–20, default 5. |
+| `limit` | Maximum number of **matching** records, 1–20, default 5. With `kind`, only records containing the selected block count. |
 | `budgetChars` | Total body budget per call, 2000–200000, default 40000. |
 
 Suppose `session_grep` finds the user's first message at `#8`, and the reply at `#113` lacks the search term. Call `session_read` with the same `session` and `seq: 8` to retrieve the first message, or pass `seqFrom: 8` and `seqTo: 113` to read the range. Use the returned `nextSeq` as the start of the next range when needed.
@@ -173,8 +175,9 @@ The plugin classifies **per block**, not per event, so `kind: "reasoning"` canno
 ### `session_read`
 
 - By default, visible replies appear in the body. If a record contains a visible reply, the body omits its reasoning and the renderer displays a one-line notice such as `[思考 1214 字符，用 kind:"reasoning" 单独取]`. Reasoning accounts for roughly a third of searchable text, so this saves body budget and keeps replies easy to find. Reasoning-only records can still return reasoning in the body. Pass `kind` to select a block type. By default, `blocks` lists the `kind` and `chars` for every block.
-- For a completed exact read, `found: false` means the `seq` does not exist and the status is `not_found`. A record with `found: true` and `text: ''` exists but contains no block of the selected type.
+- For a completed exact read, `found: false` means the `seq` does not exist and the status is `not_found`. A record with `found: true` and `text: ''` exists but contains no block of the selected type. That applies to single-`seq` reads only; in a range read with `kind`, records without the selected block are skipped entirely instead of appearing with an empty body.
 - With `complete: false`, the read stopped early, for example at a timeout, budget limit, or truncated tail. The status is `incomplete`, and omitted records may still exist. Other completed reads return `ok`. A session lookup failure can also return `error`.
+- When `limit` is reached, `nextSeq` points to the **first matching record not yet returned** (with `kind`, records lacking the selected block are skipped). If the range ends with fewer matches than a full page, `nextSeq` is `0`.
 - Bodies exceeding `maxChars` are cut at a Unicode code point boundary, with `truncated: true` and the original code point count in `fullChars`. The `text` field contains no added ellipsis. The renderer adds a notice on its own line. When the record count or total body budget is reached, `nextSeq` points to the record to resume from.
 
 ## Resource ceilings
@@ -199,9 +202,10 @@ lib/record-splitter.js incremental JSON record splitter
 lib/session-store.js   session discovery / header read / event classification / file scan
 lib/record-reader.js  point reads by seq, plus a frame index for range reads (linear fallback without one)
 lib/scan-worker.js     worker entry point, runs the actual grep
+lib/read-worker.js     long-lived worker entry point for session_read (keeps the frame index alive)
 locale/{zh,en}.json    plugin panel title and description
 icon.svg               plugin icon
-test/run.mjs           end-to-end tests (107 assertions)
+test/run.mjs           end-to-end tests (133 assertions)
 ```
 
 ## Install

@@ -364,9 +364,80 @@ try {
     checkSequential(`P0 differential range ${i + 1} ${JSON.stringify(opts)}`, differentialFile, opts)
   }
 
-  const speedFile = fixture('speed')
-  writeSession(speedFile, Array.from({ length: 4000 }, (_, i) => [message(i + 1)]))
+  const kindFile = fixture('kind-filter')
+  const kindRecords = Array.from({ length: 32 }, (_, i) => {
+    const seq = i + 1
+    if (seq === 8) return { ...bodyA[1], seq }
+    if (seq === 24) return { ...bodyB[2], seq }
+    return { ...bodyB[0], seq }
+  })
+  writeSession(kindFile, [
+    [header], kindRecords.slice(0, 12), kindRecords.slice(12, 22), kindRecords.slice(22),
+    [message(33), { ...bodyB[1], seq: 34 }, { type: 'assistant/message', seq: 35,
+      data: { message: { content: [{ type: 'reasoning', text: 'hmm' }] } } }],
+  ])
+  const assistantRange = { seqFrom: 1, seqTo: 32, kind: 'assistant', limit: 5 }
+  const assistantPage = readRecords(kindFile, assistantRange)
+  check('P1b only matching records count toward limit',
+    seqs(assistantPage) === '[8,24]' && assistantPage.records.every(({ text }) => text.length > 0),
+    JSON.stringify(assistantPage))
+  check('P1b short page exhausts the matching records',
+    assistantPage.complete && assistantPage.stopReason === '' && assistantPage.nextSeq === 0,
+    JSON.stringify({ complete: assistantPage.complete, stopReason: assistantPage.stopReason, nextSeq: assistantPage.nextSeq }))
+  const firstAssistant = readRecords(kindFile, { ...assistantRange, limit: 1 })
+  check('P1b nextSeq skips non-matches',
+    seqs(firstAssistant) === '[8]' && !firstAssistant.complete &&
+    firstAssistant.stopReason === 'limit' && firstAssistant.nextSeq === 24, JSON.stringify(firstAssistant))
+  const exactWithoutKind = readRecords(kindFile, { seq: 35, kind: 'assistant' })
+  check('P1b exact read finds reasoning-only record with empty assistant text',
+    seqs(exactWithoutKind) === '[35]' && exactWithoutKind.records[0]?.found === true &&
+    exactWithoutKind.records[0]?.text === '', JSON.stringify(exactWithoutKind))
+
+  for (const kind of ['user', 'assistant', 'reasoning', 'tool_call', 'tool_result']) {
+    for (const opts of [
+      { seqFrom: 1, seqTo: 35, limit: 1 },
+      { seqFrom: 7, seqTo: 35, limit: 5 },
+      { seqFrom: 23, seqTo: 35, budgetChars: 0 },
+    ]) {
+      checkSequential(`P1b differential ${kind} ${JSON.stringify(opts)}`, kindFile, { ...opts, kind })
+    }
+  }
+
+  const speedSession = 'session-66666666-7777-8888-9999-000000000000'
+  const speedFile = path.join(home, 'sessions', workspace, speedSession, 'session.v4.jsonl.zstd')
+  writeSession(speedFile, [[{ ...header, id: speedSession }],
+    ...Array.from({ length: 4000 }, (_, i) => [message(i + 1)])])
   const speedOpts = { seqFrom: 3900, seqTo: 3902 }
+  const timerOrder = []
+  const timerDone = new Promise((resolve) => setTimeout(() => {
+    timerOrder.push('timer')
+    resolve()
+  }, 0))
+  const workerColdStart = performance.now()
+  const workerPage = await read.execute({ session: speedSession, ...speedOpts }, {})
+  const workerColdMs = performance.now() - workerColdStart
+  timerOrder.push('read')
+  await timerDone
+  check('P1a session_read returns the requested cold range',
+    workerPage.status === 'ok' && workerPage.complete &&
+    seqs(workerPage) === '[3900,3901,3902]' &&
+    workerPage.records.every(({ seq, text }) => text === `message ${seq}`), JSON.stringify(workerPage))
+  check('P1a timer fires before the cold session_read completes',
+    timerOrder[0] === 'timer', timerOrder.join(' -> '))
+  // The P1a requirement is a PERSISTENT worker: if the worker is torn down after
+  // every reply the module-level index cache dies with it, and every call costs a
+  // full cold read again (~1.7 s instead of ~12 ms). Timing the second call is the
+  // only black-box way to catch that regression; a correctness-only assertion
+  // passes either way.
+  const workerWarmStart = performance.now()
+  const workerWarm = await read.execute({ session: speedSession, ...speedOpts }, {})
+  const workerWarmMs = performance.now() - workerWarmStart
+  check('P1a second session_read reuses the worker and its index',
+    workerWarmMs < workerColdMs * 0.5,
+    `cold=${workerColdMs.toFixed(2)} ms, warm=${workerWarmMs.toFixed(2)} ms`)
+  check('P1a reused worker still returns the same page',
+    JSON.stringify(workerWarm.records) === JSON.stringify(workerPage.records))
+
   const coldStart = performance.now()
   const cold = readRecords(speedFile, speedOpts)
   const coldMs = performance.now() - coldStart

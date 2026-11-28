@@ -84,6 +84,8 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 
 按范围读（`seqFrom`/`seqTo`）第一次要全扫建索引，约 **1.7 s**；之后同一份文件只要 size 与 mtime 都没变，走索引二分只要 **9–13 ms**。索引是进程内 Map（最多 4 份，按最近使用淘汰），41.5 MB 会话约占 **1.8 MiB**，重启即失效，不落盘。
 
+`session_read` 也跑在 Worker 里，但这个 Worker 是**常驻**的（空闲 60 秒才回收），因为它必须保住上面那份进程内索引：每次调用重建 Worker 就等于每次冷读 1.7 s。实测连续四次调用耗时为 `1745 / 14 / 13 / 12 ms`。带 `kind` 的稀疏查询要扫到足够多的命中记录，最坏情况（全文件范围 + 只留 `assistant`）热读约 **113 ms**，仍比冷读快一个数量级。
+
 索引只在**确认全局 `seq` 严格递增**的快照上启用。乱序文件、文件被追加/截断/替换（size 或 mtime 变了）一律回落到顺序扫描，因此结果与慢路径逐字段相同。
 
 头部缓存只缓存会话头（键含 size + mtime），**不缓存解压正文**。
@@ -115,10 +117,10 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 | `session` | 必填。完整会话 ID 或至少 7 字符的唯一前缀，可省略 `session-`。 |
 | `seq` | 精确读一条，与 `seqFrom` / `seqTo` 互斥。 |
 | `seqFrom` / `seqTo` | 必须一起提供，两端都包含，结果按 `seq` 升序。 |
-| `kind` | 只取指定类型的块。可选 `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`。 |
+| `kind` | 只取指定类型的块。可选 `user` / `assistant` / `reasoning` / `tool_call` / `tool_result`。范围内只返回**含所选块**的记录，不含该块的记录既不占 `limit` 也不出现。 |
 | `raw` | 返回原始 JSON，约大 5 倍，含 token delta 流。不能与 `kind` 同用。 |
 | `maxChars` | 单条正文上限，500–32000，默认 12000。 |
-| `limit` | 返回条数上限，1–20，默认 5。 |
+| `limit` | 返回**命中记录**条数上限，1–20，默认 5。带 `kind` 时只数含所选块的记录。 |
 | `budgetChars` | 本次调用正文总预算，2000–200000，默认 40000。 |
 
 例如，`session_grep` 找到用户第一句话 `#8`，但 `#113` 的回复没有包含关键词。用同一 `session` 调用 `session_read`，传 `seq: 8` 读第一句话，或传 `seqFrom: 8` 和 `seqTo: 113` 读取区段。传回的 `nextSeq` 可作为后续区段的起点。
@@ -159,8 +161,9 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 ### session_read
 
 - 默认直接展示可见回复。同一记录含可见回复时，正文省去思考，渲染层显示一行提示，如 `[思考 1214 字符，用 kind:"reasoning" 单独取]`。思考约占全部可检索文本的三分之一，这样可节省正文预算，让回复容易找到。仅含思考的记录仍可返回思考正文。传 `kind` 时按指定类型筛选。默认的 `blocks` 列出每个块的 `kind` 和 `chars`。
-- 已完成的精确读取中，`found: false` 表示该 `seq` 不存在，状态为 `not_found`。`found: true` 但 `text: ''` 表示记录存在但没有所选类型的块。
+- 已完成的精确读取中，`found: false` 表示该 `seq` 不存在，状态为 `not_found`。`found: true` 但 `text: ''` 表示记录存在但没有所选类型的块。这条只适用于 `seq` 单条读取；范围读取带 `kind` 时，不含所选块的记录直接跳过，不会以空正文出现。
 - `complete: false` 表示读取未完成，例如遇到超时、预算上限或截断尾帧。这时未返回的记录无法判定是否存在，状态为 `incomplete`。其余已完成的读取为 `ok`。无法定位会话时也可能返回 `error`。
+- 达到 `limit` 时，`nextSeq` 指向**第一条未返回的命中记录**（带 `kind` 时跳过不含所选块的记录）；范围扫完仍不足一页时 `nextSeq` 为 `0`。
 - 超过 `maxChars` 时按 Unicode 码点边界截断，返回 `truncated: true` 和原始码点数 `fullChars`。`text` 不插入省略号，渲染层另起一行提示。达到条数或总预算上限时，`nextSeq` 指向待续读的记录。
 
 ## 资源上限
@@ -185,9 +188,10 @@ lib/record-splitter.js 增量 JSON 记录切分
 lib/session-store.js  会话发现 / 头部读取 / 事件分类 / 单文件扫描
 lib/record-reader.js  按 seq 定点读取 + 范围读帧索引（无索引/乱序时线性回退）
 lib/scan-worker.js    Worker 入口，跑真正的 grep
+lib/read-worker.js    常驻 Worker 入口，跑 session_read（保住进程内帧索引）
 locale/{zh,en}.json   插件面板标题与描述
 icon.svg              插件图标
-test/run.mjs          端到端测试（107 项断言）
+test/run.mjs          端到端测试（133 项断言）
 ```
 
 ## 安装

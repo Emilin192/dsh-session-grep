@@ -96,6 +96,10 @@ Measured (10 sessions / 61.9 MB compressed / 199 MB decompressed / 79,061 record
 
 On a 41.5 MB session, point reads by `seq` took 12 ms at p50 and 15 ms at most. Point reads run without a Worker thread.
 
+A range read (`seqFrom`/`seqTo`) costs **~1.7 s** the first time because it scans the whole file to build an index. After that, as long as the file's size and mtime are unchanged, the index turns the same range into **9–13 ms**. The index is an in-process Map (at most 4 entries, evicted least-recently-used), costs about **1.8 MiB** for a 41.5 MB session, and is dropped on restart — nothing is written to disk.
+
+The index is only used on snapshots whose `seq` values are proven strictly increasing. Reordered files, and any file that was appended to, truncated or replaced (size or mtime changed), fall back to the sequential scan, so the result is byte-for-byte identical to the slow path.
+
 The header cache stores only session headers (keyed on size + mtime). **Decompressed bodies are never cached.**
 
 ## Tool contract
@@ -193,11 +197,11 @@ index.js               three defineTool calls + worker orchestration
 lib/zstd-frames.js     frame walking and per-frame inflation
 lib/record-splitter.js incremental JSON record splitter
 lib/session-store.js   session discovery / header read / event classification / file scan
-lib/record-reader.js  point reads by seq (frame binary search with linear fallback)
+lib/record-reader.js  point reads by seq, plus a frame index for range reads (linear fallback without one)
 lib/scan-worker.js     worker entry point, runs the actual grep
 locale/{zh,en}.json    plugin panel title and description
 icon.svg               plugin icon
-test/run.mjs           end-to-end tests (81 assertions)
+test/run.mjs           end-to-end tests (107 assertions)
 ```
 
 ## Install

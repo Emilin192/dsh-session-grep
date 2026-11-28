@@ -82,6 +82,10 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 
 在 41.5 MB 的会话上，按 `seq` 定点读取实测 p50 为 12 ms，最长 15 ms。定点读取无需 Worker 线程。
 
+按范围读（`seqFrom`/`seqTo`）第一次要全扫建索引，约 **1.7 s**；之后同一份文件只要 size 与 mtime 都没变，走索引二分只要 **9–13 ms**。索引是进程内 Map（最多 4 份，按最近使用淘汰），41.5 MB 会话约占 **1.8 MiB**，重启即失效，不落盘。
+
+索引只在**确认全局 `seq` 严格递增**的快照上启用。乱序文件、文件被追加/截断/替换（size 或 mtime 变了）一律回落到顺序扫描，因此结果与慢路径逐字段相同。
+
 头部缓存只缓存会话头（键含 size + mtime），**不缓存解压正文**。
 
 ## 工具契约
@@ -179,11 +183,11 @@ index.js              三个 defineTool + worker 编排
 lib/zstd-frames.js    多帧 zstd 帧解析与逐帧解压
 lib/record-splitter.js 增量 JSON 记录切分
 lib/session-store.js  会话发现 / 头部读取 / 事件分类 / 单文件扫描
-lib/record-reader.js  按 seq 定点读取（帧二分 + 线性回退）
+lib/record-reader.js  按 seq 定点读取 + 范围读帧索引（无索引/乱序时线性回退）
 lib/scan-worker.js    Worker 入口，跑真正的 grep
 locale/{zh,en}.json   插件面板标题与描述
 icon.svg              插件图标
-test/run.mjs          端到端测试（81 项断言）
+test/run.mjs          端到端测试（107 项断言）
 ```
 
 ## 安装

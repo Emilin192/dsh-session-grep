@@ -315,6 +315,175 @@ try {
     data: { message: { content: [{ type: 'text', text: 'file listing' }] } },
   })
   check('text inside a tool result stays tool_result', toolBlock.parts[0]?.kind === 'tool_result', JSON.stringify(toolBlock.parts))
+
+  // ── P0 range index ──────────────────────────────────────────────────────
+  const { readRecordsSequential } = await import(pathToFileURL(path.join(copyDir, 'lib', 'record-reader.js')).href)
+  const hasSequential = typeof readRecordsSequential === 'function'
+  check('P0 exports the sequential reader', hasSequential)
+
+  function checkSequential(label, file, opts, indexed = readRecords(file, opts)) {
+    if (!hasSequential) {
+      check(label, false, 'readRecordsSequential is not exported')
+      return
+    }
+    const expected = JSON.stringify(readRecordsSequential(file, opts))
+    const actual = JSON.stringify(indexed)
+    check(label, actual === expected, actual === expected ? '' : `expected ${expected}; got ${actual}`)
+  }
+
+  const recordBytes = (record) => Buffer.from(JSON.stringify(record) + '\n', 'utf8')
+  const fixture = (name) => path.join(sandbox, `${name}.zstd`)
+  const writeChunks = (file, chunks) =>
+    fs.writeFileSync(file, Buffer.concat(chunks.map((chunk) => zlib.zstdCompressSync(chunk))))
+  const message = (seq, text = `message ${seq}`) => ({
+    type: 'user/message', seq, time: T1 + seq, data: { content: [{ type: 'text', text }] },
+  })
+  const seqs = (result) => JSON.stringify(result.records.map(({ seq }) => seq))
+
+  const differentialFile = fixture('differential')
+  writeSession(differentialFile, [[header], ...Array.from({ length: 32 }, (_, i) => [
+    message(3 * i + 1), message(3 * i + 2),
+  ])])
+  readRecords(differentialFile, { seqFrom: 1, seqTo: 96 })
+  const ranges = [
+    { seqFrom: 0, seqTo: 3 },
+    { seqFrom: 94, seqTo: 100 },
+    { seqFrom: 48, seqTo: 48 },
+    { seqFrom: 60, seqTo: 65, budgetChars: 0 },
+  ]
+  let seed = 0x5eed
+  function randomInt(max) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed % max
+  }
+  for (let i = 0; i < 10; i++) {
+    const seqFrom = randomInt(100)
+    ranges.push({ seqFrom, seqTo: seqFrom + randomInt(40), limit: 1 + randomInt(10) })
+  }
+  for (const [i, opts] of ranges.entries()) {
+    checkSequential(`P0 differential range ${i + 1} ${JSON.stringify(opts)}`, differentialFile, opts)
+  }
+
+  const speedFile = fixture('speed')
+  writeSession(speedFile, Array.from({ length: 4000 }, (_, i) => [message(i + 1)]))
+  const speedOpts = { seqFrom: 3900, seqTo: 3902 }
+  const coldStart = performance.now()
+  const cold = readRecords(speedFile, speedOpts)
+  const coldMs = performance.now() - coldStart
+  const warmStart = performance.now()
+  const warm = readRecords(speedFile, speedOpts)
+  const warmMs = performance.now() - warmStart
+  check('P0 timed reads both return the requested page',
+    cold.complete && warm.complete && seqs(cold) === '[3900,3901,3902]' && JSON.stringify(warm) === JSON.stringify(cold))
+  check('P0 warm range read takes less than 60% of cold time', warmMs < coldMs * 0.6,
+    `cold=${coldMs.toFixed(2)} ms, warm=${warmMs.toFixed(2)} ms`)
+
+  const utf8File = fixture('split-utf8')
+  const utf8Text = '前💡后'
+  const utf8Bytes = recordBytes(message(2, utf8Text))
+  const splitAt = utf8Bytes.indexOf(Buffer.from('💡')) + 2
+  writeChunks(utf8File, [recordBytes(message(1)), utf8Bytes.subarray(0, splitAt), utf8Bytes.subarray(splitAt)])
+  readRecords(utf8File, { seqFrom: 1, seqTo: 2 })
+  const utf8Page = readRecords(utf8File, { seqFrom: 2, seqTo: 2 })
+  check('P0 split UTF-8 emoji survives the indexed read',
+    utf8Page.complete && seqs(utf8Page) === '[2]' && utf8Page.records[0]?.text === utf8Text, JSON.stringify(utf8Page))
+
+  const longFile = fixture('split-long')
+  const longBytes = recordBytes(message(2, 'x'.repeat(8192)))
+  writeChunks(longFile, [
+    recordBytes(message(1)),
+    longBytes.subarray(0, 2048),
+    longBytes.subarray(2048, 4096),
+    longBytes.subarray(4096, 6144),
+    Buffer.concat([longBytes.subarray(6144), recordBytes(message(3))]),
+    recordBytes(message(4)),
+  ])
+  readRecords(longFile, { seqFrom: 1, seqTo: 4 })
+  const afterLong = readRecords(longFile, { seqFrom: 3, seqTo: 4 })
+  check('P0 range after a four-frame record includes its same-frame successor',
+    afterLong.complete && seqs(afterLong) === '[3,4]', JSON.stringify(afterLong))
+
+  const unorderedFile = fixture('unordered')
+  writeSession(unorderedFile, [[message(10)], [message(20)], [message(3)]])
+  const unorderedOpts = { seqFrom: 0, seqTo: 30, limit: 1 }
+  readRecords(unorderedFile, unorderedOpts)
+  const unorderedPage = readRecords(unorderedFile, unorderedOpts)
+  checkSequential('P0 unordered range matches sequential scan', unorderedFile, unorderedOpts, unorderedPage)
+  check('P0 unordered range returns seq 3 before seq 10',
+    seqs(unorderedPage) === '[3]' && unorderedPage.nextSeq === 10 &&
+    unorderedPage.stopReason === 'limit' && !unorderedPage.complete, JSON.stringify(unorderedPage))
+
+  const appendFile = fixture('append')
+  writeSession(appendFile, [[message(1)], [message(2)]])
+  const appendOpts = { seqFrom: 2, seqTo: 3 }
+  const beforeAppend = readRecords(appendFile, appendOpts)
+  check('P0 range before append sees only seq 2',
+    beforeAppend.complete && seqs(beforeAppend) === '[2]', JSON.stringify(beforeAppend))
+  fs.appendFileSync(appendFile, zlib.zstdCompressSync(recordBytes(message(3))))
+  const afterAppend = readRecords(appendFile, appendOpts)
+  check('P0 range after append sees seq 3',
+    afterAppend.complete && seqs(afterAppend) === '[2,3]', JSON.stringify(afterAppend))
+
+  // Same byte length, different content. The buffer is re-read from disk on every
+  // call, so a stale index over *unchanged frame boundaries* still decodes the new
+  // bytes correctly — this case verifies that, and that nothing crashes when size
+  // alone cannot tell the two files apart. (It does NOT prove the mtime check is
+  // load-bearing: only shifted frame boundaries at an identical size would, and
+  // zstd's content-dependent output length makes that impractical to construct.)
+  const padTo = (buffer, size) => {
+    const need = size - buffer.length
+    if (need === 0) return buffer
+    if (need < 8) throw new Error(`cannot pad ${need} bytes`)
+    const skip = Buffer.alloc(need)
+    skip.writeUInt32LE(0x184d2a50, 0)
+    skip.writeUInt32LE(need - 8, 4)
+    return Buffer.concat([buffer, skip])
+  }
+  const replacedFile = fixture('same-size-replace')
+  const originalFrames = Buffer.concat([
+    zlib.zstdCompressSync(recordBytes(message(1, 'AAAA'))),
+    zlib.zstdCompressSync(recordBytes(message(2, 'BBBB'))),
+  ])
+  const rewrittenFrames = Buffer.concat([
+    zlib.zstdCompressSync(recordBytes(message(1, 'XXXX'))),
+    zlib.zstdCompressSync(recordBytes(message(2, 'YYYY'))),
+  ])
+  const targetSize = Math.max(originalFrames.length, rewrittenFrames.length) + 16
+  fs.mkdirSync(path.dirname(replacedFile), { recursive: true })
+  fs.writeFileSync(replacedFile, padTo(originalFrames, targetSize))
+  const replacedOpts = { seqFrom: 1, seqTo: 2 }
+  const beforeReplace = readRecords(replacedFile, replacedOpts)
+  check('P0 same-size setup reads the original text',
+    beforeReplace.records.map(({ text }) => text).join(',') === 'AAAA,BBBB',
+    JSON.stringify(beforeReplace.records.map(({ text }) => text)))
+  fs.writeFileSync(replacedFile, padTo(rewrittenFrames, targetSize))
+  check('P0 same-size replacement really keeps the byte length',
+    fs.statSync(replacedFile).size === targetSize,
+    `${targetSize} -> ${fs.statSync(replacedFile).size}`)
+  const afterReplace = readRecords(replacedFile, replacedOpts)
+  check('P0 same-size replacement is not served from a stale index',
+    afterReplace.records.map(({ text }) => text).join(',') === 'XXXX,YYYY',
+    JSON.stringify(afterReplace.records.map(({ text }) => text)))
+
+  const headerFile = fixture('unsequenced-header')
+  writeSession(headerFile, [[header], [message(10)], [message(20)]])
+  readRecords(headerFile, { seqFrom: 0, seqTo: 20 })
+  const fromHeader = readRecords(headerFile, { seqFrom: 0, seqTo: 20 })
+  check('P0 range starting before the first seq accepts an unsequenced header',
+    fromHeader.complete && seqs(fromHeader) === '[10,20]', JSON.stringify(fromHeader))
+
+  const corruptFile = fixture('out-of-range-corrupt')
+  writeChunks(corruptFile, [
+    recordBytes(message(1)), recordBytes(message(2)), recordBytes(message(3)),
+    Buffer.from('{"seq":4,"data":}\n', 'utf8'),
+  ])
+  const corruptOpts = { seqFrom: 2, seqTo: 2 }
+  readRecords(corruptFile, corruptOpts)
+  const corruptPage = readRecords(corruptFile, corruptOpts)
+  checkSequential('P0 out-of-range corrupt JSON matches sequential scan', corruptFile, corruptOpts, corruptPage)
+  check('P0 out-of-range corrupt JSON reports corrupt and retains the page',
+    !corruptPage.complete && corruptPage.stopReason === 'corrupt' &&
+    seqs(corruptPage) === '[2]', JSON.stringify(corruptPage))
 } finally {
   delete process.env.DSH_HOME
   fs.rmSync(sandbox, { recursive: true, force: true })

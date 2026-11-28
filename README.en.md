@@ -31,6 +31,33 @@ Check `complete`: `false` (timeout / hit the limit / corrupt frame) only means t
 did not finish — it does not mean "no such record".
 ```
 
+# Version history
+
+What changed from 1.0.1 through 1.0.5. 1.0.0 was the first release (`session_grep` + `session_list`, with hits carrying a record time); it is not repeated here.
+
+**1.0.1 — read a record back in full**
+- Added `session_read`: fetch one whole record by `seq`, or a span with `seqFrom`/`seqTo`.
+- `session_grep` hits now carry a `seq`, so you can hand them straight to `session_read` instead of guessing the position.
+- Fixed a silent failure: while a session file was being written, the unfinished tail frame made a scan report zero hits, as if nothing matched.
+
+**1.0.2 — range reads dropped from seconds to milliseconds**
+- A frame index is cached for a snapshot that has already been validated, so a range read decodes only the target frames instead of decompressing the whole file.
+- The cold read still builds the index (about a second); after that, range reads in the same process take roughly ten milliseconds. The index lives in process memory, holds at most four entries, and a restart makes the first read slow again.
+
+**1.0.3 — reading a large file no longer freezes the UI**
+- `session_read` now runs on a long-lived worker thread, so reading a 40 MB session no longer blocks the host event loop (it used to freeze for about 1.6 seconds).
+- With `kind`, `limit` counts only records that actually match, instead of letting records without that block consume the page.
+
+**1.0.4 — numeric arguments are no longer rejected**
+- Every numeric argument (`seq`, `seqFrom`, `seqTo`, `limit`, `maxChars`, `budgetChars`, `context`, `timeoutMs`) now accepts both a number and a numeric string; `"113"` is equivalent to `113`.
+- This came from a real failure: a stringified `seq` was rejected by the host before the plugin code ran, with `invalid arguments`.
+
+**1.0.5 — the continuation hint is copy-pasteable**
+- The "more content" hint is a complete argument object rather than a bare number, for example
+  `{"session":"0aafdf75","seq":639,"kind":"assistant"}`, ready to paste into the next call.
+  It carries `kind` and any explicitly passed ceiling arguments because they change what the next page means, and omits `seqFrom`/`seqTo` because they are mutually exclusive with `seq`.
+- The truncation notice and the "more matches" notice now name concrete values (such as `当前 12000，试 24000`, `当前 limit 10，试 25`) and suggest narrowing the query once a ceiling is reached.
+
 # session-grep
 
 Full-text search over DSH session logs — including the turns compaction already pushed out of the live window.

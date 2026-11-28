@@ -158,8 +158,12 @@ test/run.mjs          端到端测试（47 项断言）
 在 Web 侧边栏的**插件**页点「添加插件」，填 GitHub 地址或本地绝对路径；或者用 DSH CLI：
 
 ```bash
-# 从 GitHub 安装
-dsh plugin --add github:Emilin192/dsh-session-grep
+# 从 GitHub 安装（profile 名换成你自己的，桌面版通常是 desktop）
+dsh plugin --profile desktop add github:Emilin192/dsh-session-grep-plugin
+
+# 从本地目录安装
+dsh plugin --profile desktop add "<绝对路径>/session-grep-plugin"
+```
 
 装完默认启用；没开 HMR 的话重启 DSH 生效。
 

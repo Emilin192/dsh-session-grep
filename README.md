@@ -166,7 +166,14 @@ DSH 的压缩（compaction）会把旧轮次挤出活窗口，但它们仍然完
 - 已完成的精确读取中，`found: false` 表示该 `seq` 不存在，状态为 `not_found`。`found: true` 但 `text: ''` 表示记录存在但没有所选类型的块。这条只适用于 `seq` 单条读取；范围读取带 `kind` 时，不含所选块的记录直接跳过，不会以空正文出现。
 - `complete: false` 表示读取未完成，例如遇到超时、预算上限或截断尾帧。这时未返回的记录无法判定是否存在，状态为 `incomplete`。其余已完成的读取为 `ok`。无法定位会话时也可能返回 `error`。
 - 达到 `limit` 时，`nextSeq` 指向**第一条未返回的命中记录**（带 `kind` 时跳过不含所选块的记录）；范围扫完仍不足一页时 `nextSeq` 为 `0`。
-- 超过 `maxChars` 时按 Unicode 码点边界截断，返回 `truncated: true` 和原始码点数 `fullChars`。`text` 不插入省略号，渲染层另起一行提示。达到条数或总预算上限时，`nextSeq` 指向待续读的记录。
+- 还有内容时，渲染层给出**可直接照抄的续读参数**，不是裸数字：
+  `还有内容。续读参数：{"session":"0aafdf75","seq":639,"kind":"assistant"}`。
+  其中 `seq` 是数字；会改变语义的 `kind`、以及本次显式传过的 `limit`/`maxChars`/`budgetChars` 一并带上；不包含
+  与 `seq` 互斥的 `seqFrom`/`seqTo`；`raw` 为真时不带 `kind`。渲染层在拿不到调用参数时（重放旧记录）用结果里的
+  完整会话 id 补齐 `session`，所以这段 JSON 单独拿出来也能直接执行。
+- 超过 `maxChars` 时按 Unicode 码点边界截断，返回 `truncated: true` 和原始码点数 `fullChars`。`text` 不插入省略号，渲染层另起一行提示具体建议值，
+  如 `调大 maxChars（当前 12000，试 24000）`；已到 32000 上限时改为 `maxChars 已到上限，改用 kind 或缩短范围`。达到条数或总预算上限时，`nextSeq` 指向待续读的记录。
+- `session_grep` 命中未取完时同样给出具体建议，如 `当前 limit 10，试 25`；到 50 上限则提示收窄条件。
 
 ## 资源上限
 
@@ -193,7 +200,7 @@ lib/scan-worker.js    Worker 入口，跑真正的 grep
 lib/read-worker.js    常驻 Worker 入口，跑 session_read（保住进程内帧索引）
 locale/{zh,en}.json   插件面板标题与描述
 icon.svg              插件图标
-test/run.mjs          端到端测试（147 项断言）
+test/run.mjs          端到端测试（163 项断言）
 ```
 
 ## 安装

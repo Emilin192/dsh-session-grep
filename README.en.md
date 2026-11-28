@@ -180,7 +180,12 @@ The plugin classifies **per block**, not per event, so `kind: "reasoning"` canno
 - For a completed exact read, `found: false` means the `seq` does not exist and the status is `not_found`. A record with `found: true` and `text: ''` exists but contains no block of the selected type. That applies to single-`seq` reads only; in a range read with `kind`, records without the selected block are skipped entirely instead of appearing with an empty body.
 - With `complete: false`, the read stopped early, for example at a timeout, budget limit, or truncated tail. The status is `incomplete`, and omitted records may still exist. Other completed reads return `ok`. A session lookup failure can also return `error`.
 - When `limit` is reached, `nextSeq` points to the **first matching record not yet returned** (with `kind`, records lacking the selected block are skipped). If the range ends with fewer matches than a full page, `nextSeq` is `0`.
-- Bodies exceeding `maxChars` are cut at a Unicode code point boundary, with `truncated: true` and the original code point count in `fullChars`. The `text` field contains no added ellipsis. The renderer adds a notice on its own line. When the record count or total body budget is reached, `nextSeq` points to the record to resume from.
+- When more content remains, the renderer prints a **ready-to-copy argument object** rather than a bare number:
+  `还有内容。续读参数：{"session":"0aafdf75","seq":639,"kind":"assistant"}`.
+  `seq` is a number; `kind` and any explicitly passed `limit`/`maxChars`/`budgetChars` are carried over because they change what the next page means; `seqFrom`/`seqTo` are omitted because they are mutually exclusive with `seq`; `kind` is omitted when `raw` is true. When the renderer has no call arguments (a replayed old record), it fills `session` from the full id in the result, so the object still executes on its own.
+- Bodies exceeding `maxChars` are cut at a Unicode code point boundary, with `truncated: true` and the original code point count in `fullChars`. The `text` field contains no added ellipsis. The renderer adds a notice on its own line with a concrete suggestion,
+  such as `调大 maxChars（当前 12000，试 24000）`; at the 32000 ceiling it says `maxChars 已到上限，改用 kind 或缩短范围` instead. When the record count or total body budget is reached, `nextSeq` points to the record to resume from.
+- When `session_grep` has more matches, it suggests a concrete value too, such as `当前 limit 10，试 25`; at the 50 ceiling it asks you to narrow the query instead.
 
 ## Resource ceilings
 
@@ -207,7 +212,7 @@ lib/scan-worker.js     worker entry point, runs the actual grep
 lib/read-worker.js     long-lived worker entry point for session_read (keeps the frame index alive)
 locale/{zh,en}.json    plugin panel title and description
 icon.svg               plugin icon
-test/run.mjs           end-to-end tests (147 assertions)
+test/run.mjs           end-to-end tests (163 assertions)
 ```
 
 ## Install

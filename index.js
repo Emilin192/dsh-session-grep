@@ -285,6 +285,14 @@ function intArg(value) {
   }
   return undefined
 }
+function grepLimit(value) {
+  return Math.max(1, Math.min(50, intArg(value) ?? 10))
+}
+
+function readMaxChars(value) {
+  return Math.max(500, Math.min(32000, intArg(value) ?? 12000))
+}
+
 // Human labels for the render only — the structured `kind` stays machine-readable.
 const KIND_LABEL = {
   user: '用户',
@@ -355,7 +363,7 @@ export function apply(ctx) {
             error: { type: 'string' },
           },
         },
-        render(_args, value) {
+        render(args, value) {
           if (value.hits.length === 0) {
             const why = value.error ? `\n${value.error}` : ''
             const scope = value.complete
@@ -383,7 +391,12 @@ export function apply(ctx) {
             for (const before of hit.before) lines.push(`  … ${before.slice(0, 160)}`)
             lines.push(`  > ${hit.text.replace(/\n/g, '\n  | ')}${hit.truncated ? ' […]' : ''}`)
           }
-          if (value.more === 'yes') lines.push(`\n还有更多命中，收窄条件或调大 limit。`)
+          if (value.more === 'yes') {
+            const limit = grepLimit(args?.limit)
+            lines.push(limit === 50
+              ? '\n还有更多命中，当前 limit 50 已到上限，请收窄条件。'
+              : `\n还有更多命中，收窄条件，或调大 limit。当前 limit ${limit}，试 ${Math.min(50, Math.round(limit * 2.5))}。`)
+          }
           return [{ type: 'text', text: lines.join('\n') }]
         },
       },
@@ -393,7 +406,7 @@ export function apply(ctx) {
         const query = String(args.query ?? '').trim()
         if (query.length === 0) throw new Error('session_grep: query 不能为空')
         if (query.length > 512) throw new Error('session_grep: query 太长（>512 字符）')
-        const limit = Math.max(1, Math.min(50, intArg(args.limit) ?? 10))
+        const limit = grepLimit(args.limit)
         const context = Math.max(0, Math.min(5, intArg(args.context) ?? 2))
         const budget = Math.max(250, Math.min(15000, intArg(args.timeoutMs) ?? 8000))
         const started = Date.now()
@@ -629,6 +642,7 @@ export function apply(ctx) {
               : '\n这段范围里没有记录。')
             return [{ type: 'text', text: lines.join('\n') }]
           }
+          const maxChars = readMaxChars(args?.maxChars)
           for (const r of value.records) {
             if (!r.found) {
               lines.push(`\n#${r.seq} 未找到（该 seq 不存在于本会话）`)
@@ -649,9 +663,24 @@ export function apply(ctx) {
               }
             }
             lines.push(r.text)
-            if (r.truncated) lines.push(`  […] 只给了 ${r.text.length}/${r.fullChars} 字符，调大 maxChars`)
+            if (r.truncated) {
+              const hint = maxChars === 32000
+                ? 'maxChars 已到上限，改用 kind 或缩短范围'
+                : `调大 maxChars（当前 ${maxChars}，试 ${Math.min(32000, maxChars * 2)}）`
+              lines.push(`  […] 只给了 ${r.text.length}/${r.fullChars} 字符，${hint}`)
+            }
           }
-          if (value.nextSeq > 0) lines.push(`\n还有内容，用 seq:${value.nextSeq} 继续。`)
+          if (value.nextSeq > 0) {
+            // `args` is the recorded call, and the host replays old records through
+            // this renderer, so it can be absent or predate the current schema.
+            // Destructuring it bare would turn an old record into a render error.
+            const { session, kind, raw, limit, maxChars, budgetChars } = args ?? {}
+            const next = {
+              session: session ?? value.sessionId,
+              seq: value.nextSeq, kind: raw ? undefined : kind, raw, limit, maxChars, budgetChars,
+            }
+            lines.push(`\n还有内容。续读参数：\n${JSON.stringify(next)}`)
+          }
           if (value.error) lines.push(`\n注意：${value.error}`)
           return [{ type: 'text', text: lines.join('\n') }]
         },
@@ -693,7 +722,7 @@ export function apply(ctx) {
           }
         }
         const row = listed.rows[0]
-        const maxChars = Math.max(500, Math.min(32000, intArg(args.maxChars) ?? 12000))
+        const maxChars = readMaxChars(args.maxChars)
         const limit = Math.max(1, Math.min(20, intArg(args.limit) ?? 5))
         const budgetChars = Math.max(2000, Math.min(200000, intArg(args.budgetChars) ?? 40000))
 

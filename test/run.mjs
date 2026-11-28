@@ -590,6 +590,76 @@ try {
   check('P0 out-of-range corrupt JSON reports corrupt and retains the page',
     !corruptPage.complete && corruptPage.stopReason === 'corrupt' &&
     seqs(corruptPage) === '[2]', JSON.stringify(corruptPage))
+  // ── P2 continuation and size hints ─────────────────────────────────────
+  const pageArgs = { session: shortId, seqFrom: 1, seqTo: 5, kind: 'assistant',
+    limit: 1, maxChars: '500', budgetChars: 3000 }
+  const firstPage = await read.execute(pageArgs)
+  const hintJSON = (args, page) =>
+    read.output.render(args, page)[0].text.match(/^还有内容。续读参数：\n(\{[^\n]+\})$/m)?.[1]
+  const parsed = JSON.parse(hintJSON(pageArgs, firstPage) ?? 'null')
+  check('P2 continuation uses a numeric seq', typeof parsed?.seq === 'number')
+  check('P2 continuation preserves kind', parsed?.kind === 'assistant')
+  check('P2 continuation omits range keys', parsed && !('seqFrom' in parsed) && !('seqTo' in parsed))
+  check('P2 continuation preserves the session and explicit limits',
+    parsed?.session === shortId && parsed.limit === 1 && parsed.maxChars === '500' && parsed.budgetChars === 3000)
+  const nextPage = parsed && await read.execute(parsed)
+  const combined = [...firstPage.records, ...(nextPage?.records ?? [])].map(({ seq }) => seq)
+  check('P2 continuation JSON executes and returns the next matching seq in order',
+    nextPage?.status === 'ok' && seqs(firstPage) === '[2]' && seqs(nextPage) === '[5]' &&
+    combined.every((seq, i) => i === 0 || seq > combined[i - 1]), JSON.stringify(combined))
+
+  const rawArgs = { session: shortId, seqFrom: 1, seqTo: 5, raw: true, limit: 1 }
+  const rawPage = await read.execute(rawArgs)
+  const rawNext = JSON.parse(hintJSON(rawArgs, rawPage) ?? 'null')
+  check('P2 raw continuation preserves raw and leaves out kind and implicit limits',
+    rawNext?.raw === true && !('kind' in rawNext) && !('maxChars' in rawNext) && !('budgetChars' in rawNext))
+
+  // The host replays recorded calls through `render(args, value)`, so `args` can be
+  // missing or predate the current schema. An old record must not become a render
+  // error, and the hint must still be executable on its own.
+  for (const replayArgs of [undefined, null, {}]) {
+    let hint = null
+    let failure = ''
+    try {
+      hint = hintJSON(replayArgs, firstPage)
+    } catch (error) {
+      failure = error.message
+    }
+    const parsedHint = hint === null ? null : JSON.parse(hint)
+    let replayStatus = 'skipped'
+    if (parsedHint) {
+      try {
+        replayStatus = (await read.execute(parsedHint)).status
+      } catch (error) {
+        replayStatus = `threw: ${error.message}`
+      }
+    }
+    // Without call args the only session known to the renderer is the full id from
+    // the result, so compare against that rather than the short display form.
+    const expectedSession = [{ id: shortId }, { id: SESSION_ID }].find((c) => parsedHint?.session === c.id)?.id
+    check(`P2 continuation survives a replay without call args (${JSON.stringify(replayArgs) ?? 'undefined'})`,
+      failure === '' && parsedHint !== null && expectedSession !== undefined && replayStatus === 'ok',
+      failure || `${hint} -> ${replayStatus}`)
+  }
+
+  fs.appendFileSync(sessionFile, zlib.zstdCompressSync(recordBytes(message(6, 'x'.repeat(33000)))))
+  for (const [maxChars, current, suggested] of [[undefined, 12000, 24000], ['20000', 20000, 32000], [32000, 32000, null]]) {
+    const args = { session: shortId, seq: 6, maxChars }
+    const page = await read.execute(args)
+    const hint = read.output.render(args, page)[0].text.split('\n').at(-1)
+    const numbers = hint.match(/maxChars（当前 (\d+)，试 (\d+)）$/)
+    check(`P2 truncation recommendation at ${current}`, page.records[0]?.truncated &&
+      (suggested === null ? !numbers && /已到上限，改用 kind 或缩短范围$/.test(hint)
+        : Number(numbers?.[1]) === current && Number(numbers?.[2]) === suggested && suggested <= 32000), hint)
+  }
+
+  for (const [limit, suggested] of [['1', 3], [undefined, 25], [21, 50], [50, null]]) {
+    const hint = grep.output.render({ limit }, viaShort)[0].text.split('\n').at(-1)
+    const numbers = hint.match(/当前 limit (\d+)，试 (\d+)。$/)
+    check(`P2 grep limit recommendation at ${limit ?? 10}`, viaShort.more === 'yes' &&
+      (suggested === null ? !numbers && /当前 limit 50 已到上限/.test(hint)
+        : Number(numbers?.[1]) === Number(limit ?? 10) && Number(numbers?.[2]) === suggested), hint)
+  }
 } finally {
   delete process.env.DSH_HOME
   fs.rmSync(sandbox, { recursive: true, force: true })

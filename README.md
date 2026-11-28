@@ -1,8 +1,17 @@
 <div align="center">
+
+# dsh-session-grep-plugin
+
+**给DSH一个能翻旧账的能力，直接读取本文件的会话日志（session.v4.jsonl.zstd，多帧zstd逐帧解析），对已压缩出上下文的旧对话做全文检索；可以提供session_grep和session_list两个工具，不依赖sqlite FTS5，因此中文正常检索。**
+
+
+<div align="center">
   <p>
     <strong>简体中文</strong> | 
     <a href="./README.en.md">English</a>
   </p>
+</div>
+
 </div>
 
 # 前排给人看的说明

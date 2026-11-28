@@ -5,8 +5,12 @@
   </p>
 </div>
 
-# 前排提示
-直接发送链接或仓库名给DSH即可安装
+# 前排给人看的说明
+本插件适用于DSH
+这检索插件可以用于给已经被压缩的上下文对话完整的重新找出来，可以准确的找到在什么时间，用户说了什么，模型ai又回复了什么，ai当时的思考过程也可以找到。
+正常情况下，被压缩的上下文对话会成为一个摘要，这个摘要不会详细的给模型具体知道之前用户和模型说了什么，只会简单概括干过什么，甚至模型会丢失很多细节，以至于它不记得那时候说过什么，只有模糊的印象。特别是累计量很大的长会话和使用类似billion-context插件的时候。
+理论上很适用于长会话，比如喜欢在一个会话长期对话甚至累计了上千M tok量不开新会话的情况。这样用户在提到“曾经”“以前”“当初”之类的话的时候，模型就可以去检索那时候的对话内容来完整知道自己和用户当初做了什么，说了什么，以供接下来的用户任务要求。
+跨会话也可以做到检索，和ai说明就可以了
 
 # session-grep
 
@@ -136,12 +140,8 @@ test/run.mjs          端到端测试（47 项断言）
 在 Web 侧边栏的**插件**页点「添加插件」，填 GitHub 地址或本地绝对路径；或者用 DSH CLI：
 
 ```bash
-# 从 GitHub 安装（profile 名换成你自己的，桌面版通常是 desktop）
-dsh plugin --profile desktop add github:Emilin192/dsh-session-grep
-
-# 从本地目录安装
-dsh plugin --profile desktop add "<绝对路径>/session-grep-plugin"
-```
+# 从 GitHub 安装
+dsh plugin --add github:Emilin192/dsh-session-grep
 
 装完默认启用；没开 HMR 的话重启 DSH 生效。
 
